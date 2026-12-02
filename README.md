@@ -26,16 +26,28 @@ ACE 的服务和驱动会常驻，占用内存、持续扫盘。退出游戏后�
 
 ## 下载
 
-### 方式一：下载打包好的版本（推荐，无需装任何东西）
+### 方式一：安装包（推荐）
 
 1. 打开本仓库右侧的 **Releases** 页面
-2. 下载最新版的 `AceCleaner-win-x64.zip`
-3. 解压到任意目录（**不要放在 C:\Program Files 下**，那里普通权限删不动文件）
-4. 双击 `AceCleaner.exe`，弹出 UAC 提示时点「是」
+2. 下载 `AceCleaner-0.1.2-win-x64.msi`
+3. 双击运行，按向导完成安装（会请求管理员权限）
+4. 装好后从**开始菜单**或**桌面快捷方式**启动
 
-> 如果 Releases 里还没有打包版本，说明尚未发布，请用方式二。
+安装包已经内置 .NET 运行时，**不需要额外装任何东西**。
 
-### 方式二：从源码构建
+卸载：`设置 → 应用 → 已安装的应用 → AceCleaner → 卸载`，会一并清掉快捷方式和安装目录。
+
+### 方式二：绿色版（免安装）
+
+同样在 **Releases** 页面下载 `AceCleaner-0.1.2-win-x64-portable.zip`，解压到任意目录，
+双击里面的 `AceCleaner.exe` 即可，不写注册表、不留痕迹，删掉文件夹就等于卸载。
+
+适合放在 U 盘里带走，或者不想让系统里多一条安装记录的情况。
+
+> 建议解压到**非系统盘的普通目录**（如 `D:\Tools\AceCleaner`）。放在桌面或 OneDrive 目录里也能用，
+> 只是 OneDrive 会尝试同步这 69 MB 的文件。
+
+### 方式三：从源码构建
 
 需要先装 [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)。
 
@@ -49,14 +61,17 @@ deploy.cmd
 
 产物在 `dist\`，双击 `dist\AceCleaner.exe` 即可运行。
 
-如果想打包成**免装 .NET 运行时的单文件 exe**（体积约 70 MB，方便发给别人）：
+想自己打安装包（需要 [WiX 5](https://wixtoolset.org/)）：
 
 ```cmd
+deploy.cmd
 dotnet publish src\AceCleaner\AceCleaner.csproj -c Release -r win-x64 ^
-  --self-contained true -p:PublishSingleFile=true -o publish
-```
+  --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ^
+  -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish
 
-`publish\AceCleaner.exe` 就是可以单独分发的文件。
+cd installer
+wix build installer.wxs -o AceCleaner-0.1.2-win-x64.msi
+```
 
 ---
 

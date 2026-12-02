@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AceCleaner 安装包（WiX v4+ 语法）
+
+  构建：
+    wix build installer.wxs -o AceCleaner-0.1.2-win-x64.msi
+
+  产物依赖 ..\publish\AceCleaner.exe（自包含单文件），
+  由 dotnet publish 生成（win-x64、self-contained、单文件）。
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <Package
+      Name="AceCleaner"
+      Version="0.1.2"
+      Manufacturer="no1eat"
+      UpgradeCode="68CEA607-86B1-4161-8DBD-5BC3545FE7F8"
+      Scope="perMachine"
+      Compressed="yes">
+
+    <!-- 升级时先卸旧版；禁止降级覆盖 -->
+    <MajorUpgrade DowngradeErrorMessage="已安装更新版本的 AceCleaner，请先卸载后再装这个版本。" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- 安装包元信息 -->
+    <SummaryInformation Description="AceCleaner - ACE 反作弊进程终止与残留清理工具" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <Icon Id="AppIcon" SourceFile="..\src\AceCleaner\app.ico" />
+
+    <!-- 目录结构 -->
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="AceCleaner" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppMenuFolder" Name="AceCleaner" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="Main" Title="AceCleaner" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <!-- 主程序与驱动目录（publish 目录整体收入） -->
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="..\publish\**" />
+    </ComponentGroup>
+
+    <!-- 开始菜单快捷方式 -->
+    <Component Id="StartMenuShortcut" Directory="AppMenuFolder">
+      <Shortcut Id="LnkStartMenu"
+                Name="AceCleaner"
+                Description="关闭并清理腾讯 ACE 反作弊"
+                Target="[INSTALLFOLDER]AceCleaner.exe"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon" />
+      <RemoveFolder Id="RmAppMenuFolder" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\no1eat\AceCleaner"
+                     Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- 桌面快捷方式 -->
+    <Component Id="DesktopShortcut" Directory="DesktopFolder">
+      <Shortcut Id="LnkDesktop"
+                Name="AceCleaner"
+                Description="关闭并清理腾讯 ACE 反作弊"
+                Target="[INSTALLFOLDER]AceCleaner.exe"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon" />
+      <RegistryValue Root="HKCU" Key="Software\no1eat\AceCleaner"
+                     Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+  </Package>
+</Wix>
