@@ -1,0 +1,23 @@
+<Project>
+
+  <!-- 构建产物统一输出到 %LOCALAPPDATA%\AceCleaner\build，避开 OneDrive 同步 -->
+  <PropertyGroup>
+    <AceBuildRoot Condition="'$(AceBuildRoot)' == ''">$(LOCALAPPDATA)\AceCleaner\build</AceBuildRoot>
+    <BaseIntermediateOutputPath>$(AceBuildRoot)\obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(AceBuildRoot)\bin\$(MSBuildProjectName)\</BaseOutputPath>
+  </PropertyGroup>
+
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>mklnk</AssemblyName>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+
+</Project>

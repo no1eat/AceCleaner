@@ -1,0 +1,49 @@
+<Project>
+
+  <!--
+    把 bin / obj 移出 OneDrive 同步范围。
+    OneDrive 客户端只能选顶层文件夹（桌面/文档/图片），无法排除其中的子目录，
+    因此改构建输出位置是唯一可靠的做法。
+    注意：BaseIntermediateOutputPath 必须在 Sdk.props 之前赋值，所以这里用显式 SDK 导入。
+  -->
+  <PropertyGroup>
+    <AceBuildRoot Condition="'$(AceBuildRoot)' == ''">$(LOCALAPPDATA)\AceCleaner\build</AceBuildRoot>
+    <BaseIntermediateOutputPath>$(AceBuildRoot)\obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(AceBuildRoot)\bin\$(MSBuildProjectName)\</BaseOutputPath>
+  </PropertyGroup>
+
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <AssemblyName>AceCleaner</AssemblyName>
+    <RootNamespace>AceCleaner</RootNamespace>
+    <Version>0.1.0</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <Product>AceCleaner</Product>
+    <Description>AntiCheatExpert process terminator and residue cleaner</Description>
+    <NoWarn>$(NoWarn);CA1416;SYSLIB1054</NoWarn>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 内核兜底驱动随产物一起输出（未放置 .sys 时不影响编译） -->
+    <None Update="drivers\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+
+</Project>

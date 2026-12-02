@@ -1,0 +1,32 @@
+<Project>
+
+  <!-- 构建产物统一输出到 %LOCALAPPDATA%\AceCleaner\build，避开 OneDrive 同步 -->
+  <PropertyGroup>
+    <AceBuildRoot Condition="'$(AceBuildRoot)' == ''">$(LOCALAPPDATA)\AceCleaner\build</AceBuildRoot>
+    <BaseIntermediateOutputPath>$(AceBuildRoot)\obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(AceBuildRoot)\bin\$(MSBuildProjectName)\</BaseOutputPath>
+  </PropertyGroup>
+
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>acecli</AssemblyName>
+    <RootNamespace>AceCleaner.Cli</RootNamespace>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\AceCleaner\Core\*.cs" Link="Core\%(Filename)%(Extension)" />
+    <Compile Include="..\AceCleaner\Native\*.cs" Link="Native\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+
+</Project>

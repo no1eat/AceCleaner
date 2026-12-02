@@ -1,0 +1,25 @@
+# 默认按文本处理，由 git 自动判断
+* text=auto
+
+# Windows 项目：脚本与工程文件强制 CRLF，避免 cmd.exe 解析异常
+*.cmd             text eol=crlf
+*.ps1             text eol=crlf
+*.cs              text eol=crlf
+*.csproj          text eol=crlf
+*.slnx            text eol=crlf
+*.manifest        text eol=crlf
+
+# 文档与配置
+*.md              text eol=lf
+.gitignore        text eol=lf
+.gitattributes    text eol=lf
+
+# 二进制文件不做换行转换，也不参与 diff
+*.exe             binary
+*.dll             binary
+*.ico             binary
+*.pdb             binary
+*.sys             binary
+*.png             binary
+
+# 内置的 app.ico 必须入库，取消上面的 binary 通配不影响（binary 只管转换，不管忽略）

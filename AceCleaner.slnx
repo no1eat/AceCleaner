@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AceCleaner.Cli/AceCleaner.Cli.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/AceCleaner/AceCleaner.csproj" />
+  </Folder>
+</Solution>
