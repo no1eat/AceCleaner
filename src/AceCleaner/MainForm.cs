@@ -24,10 +24,10 @@ public sealed class MainForm : Form
     private readonly StatCard _cardSize = new();
 
     // ── 主体 ──
-    private readonly TabControl _tabs = new();
-    private readonly ListView _lvProcess = new();
-    private readonly ListView _lvService = new();
-    private readonly ListView _lvFiles = new();
+    private readonly AceTabControl _tabs = new();
+    private readonly ThemedGrid _gridProcess = new();
+    private readonly ThemedGrid _gridService = new();
+    private readonly ThemedGrid _gridFiles = new();
     private readonly RichTextBox _logBox = new();
     private readonly Panel _logPanel = new();
     private readonly Label _logTitle = new();
@@ -38,7 +38,7 @@ public sealed class MainForm : Form
     private readonly CheckBox _chkDeep = new();
     private readonly CheckBox _chkKernel = new();
     private readonly Label _lblDriver = new();
-    private readonly TextBox _txtDriver = new();
+    private readonly RoundedTextBox _txtDriver = new();
 
     private readonly FlatActionButton _btnRescan = new();
     private readonly FlatActionButton _btnKillOnly = new();
@@ -133,7 +133,7 @@ public sealed class MainForm : Form
         _lblSubtitle.Location = new Point(72, 42);
         _lblSubtitle.BackColor = Color.Transparent;
 
-        _pillVersion.Text = "v0.1.0";
+        _pillVersion.Text = "v0.1.2";
         _pillVersion.PillColor = Color.FromArgb(71, 85, 105);
         _pillVersion.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
@@ -153,9 +153,9 @@ public sealed class MainForm : Form
     private void BuildCards()
     {
         _cards.Dock = DockStyle.Top;
-        _cards.Height = 104;
+        _cards.Height = 112;
         _cards.BackColor = Theme.Page;
-        _cards.Padding = new Padding(12, 12, 12, 4);
+        _cards.Padding = new Padding(12, 12, 12, 8);
         _cards.ColumnCount = 4;
         _cards.RowCount = 1;
 
@@ -187,52 +187,30 @@ public sealed class MainForm : Form
     {
         _tabs.Dock = DockStyle.Fill;
         _tabs.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
-        _tabs.Padding = new Point(14, 6);
+        // TabControl 默认 BackColor 是白色：Page 灰色的未选中页签衬在白底上
+        // 就像一排带边框的按钮。统一底色后未选中页签隐形，选中白卡自然浮现。
+        _tabs.BackColor = Theme.Page;
 
-        _tabs.TabPages.Add(MakePage("进程", _lvProcess, new[]
+        _tabs.TabPages.Add(MakePage("进程", _gridProcess, new[]
         {
-            ("PID", 70), ("父 PID", 70), ("进程名", 220), ("保护级别", 150), ("映像路径", 620),
+            ("PID", 70, false), ("父 PID", 70, false), ("进程名", 220, false),
+            ("保护级别", 150, false), ("映像路径", 520, true),
         }));
 
-        _tabs.TabPages.Add(MakePage("服务 / 驱动", _lvService, new[]
+        _tabs.TabPages.Add(MakePage("服务 / 驱动", _gridService, new[]
         {
-            ("服务名", 230), ("类型", 100), ("启动", 90), ("显示名", 210), ("ImagePath", 560),
+            ("服务名", 230, false), ("类型", 100, false), ("启动", 90, false),
+            ("显示名", 210, false), ("ImagePath", 460, true),
         }));
 
-        _tabs.TabPages.Add(MakePage("文件落点", _lvFiles, new[]
+        _tabs.TabPages.Add(MakePage("文件落点", _gridFiles, new[]
         {
-            ("来源", 90), ("类型", 70), ("大小", 90), ("文件数", 70), ("路径", 760),
+            ("来源", 90, false), ("类型", 70, false), ("大小", 90, false),
+            ("文件数", 70, false), ("路径", 640, true),
         }));
-
-        _tabs.DrawMode = TabDrawMode.OwnerDrawFixed;
-        _tabs.ItemSize = new Size(118, 34);
-        _tabs.DrawItem += DrawTabItem;
     }
 
-    private void DrawTabItem(object? sender, DrawItemEventArgs e)
-    {
-        var g = e.Graphics;
-        if (e.Index < 0 || e.Index >= _tabs.TabPages.Count) return;
-
-        var page = _tabs.TabPages[e.Index];
-        var rect = _tabs.GetTabRect(e.Index);
-        var selected = _tabs.SelectedIndex == e.Index;
-
-        using (var bg = new SolidBrush(selected ? Theme.Surface : Theme.Page))
-            g.FillRectangle(bg, rect);
-
-        if (selected)
-        {
-            using var accent = new SolidBrush(Theme.Primary);
-            g.FillRectangle(accent, new Rectangle(rect.X, rect.Bottom - 3, rect.Width, 3));
-        }
-
-        TextRenderer.DrawText(g, page.Text, _tabs.Font, rect,
-            selected ? Theme.TextStrong : Theme.TextMuted,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-    }
-
-    private static TabPage MakePage(string title, ListView lv, (string Header, int Width)[] columns)
+    private static TabPage MakePage(string title, ThemedGrid grid, (string Header, int Width, bool Fill)[] columns)
     {
         var page = new TabPage(title)
         {
@@ -240,20 +218,12 @@ public sealed class MainForm : Form
             Padding = new Padding(1),
         };
 
-        lv.Dock = DockStyle.Fill;
-        lv.View = View.Details;
-        lv.FullRowSelect = true;
-        lv.GridLines = false;
-        lv.HideSelection = false;
-        lv.MultiSelect = true;
-        lv.BorderStyle = BorderStyle.None;
-        lv.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
-        lv.BackColor = Theme.Surface;
+        grid.Dock = DockStyle.Fill;
 
-        foreach (var (header, width) in columns)
-            lv.Columns.Add(header, width);
+        foreach (var (header, width, fillLast) in columns)
+            grid.AddColumn(header, width, fillLast);
 
-        page.Controls.Add(lv);
+        page.Controls.Add(grid);
         return page;
     }
 
@@ -296,8 +266,18 @@ public sealed class MainForm : Form
         _logBox.WordWrap = false;
         _logBox.ScrollBars = RichTextBoxScrollBars.Both;
 
+        // RichTextBox 没有 Padding 属性（设了也被忽略），套一层同色容器补内边距，
+        // 否则日志首列字符会紧贴左边框
+        var logHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = _logBox.BackColor,
+            Padding = new Padding(14, 2, 8, 8),
+        };
+        logHost.Controls.Add(_logBox);
+
         header.Controls.Add(_logTitle);
-        _logPanel.Controls.Add(_logBox);
+        _logPanel.Controls.Add(logHost);
         _logPanel.Controls.Add(header);
     }
 
@@ -312,29 +292,38 @@ public sealed class MainForm : Form
             e.Graphics.DrawLine(pen, 0, 0, _footer.Width, 0);
         };
 
+        // ── 选项行：FlowLayout 自动排布，不再用硬编码坐标（复选框文字曾被标签盖住）──
+        var options = new FlowLayoutPanel
+        {
+            Location = new Point(10, 8),
+            Size = new Size(760, 36),
+            BackColor = Color.Transparent,
+            WrapContents = false,
+            AutoSize = false,
+        };
+
         _chkDeep.Text = "深度扫描游戏目录";
         _chkDeep.AutoSize = true;
-        _chkDeep.Location = new Point(18, 14);
+        _chkDeep.Margin = new Padding(8, 9, 24, 4);
         _chkDeep.ForeColor = Theme.TextMuted;
         _chkDeep.BackColor = Color.Transparent;
 
         _chkKernel.Text = "启用内核兜底 (BYOVD)";
         _chkKernel.AutoSize = true;
-        _chkKernel.Location = new Point(168, 14);
+        _chkKernel.Margin = new Padding(0, 9, 24, 4);
         _chkKernel.ForeColor = Theme.TextMuted;
         _chkKernel.BackColor = Color.Transparent;
 
         _lblDriver.Text = "驱动路径";
         _lblDriver.AutoSize = true;
-        _lblDriver.Location = new Point(352, 15);
+        _lblDriver.Margin = new Padding(0, 10, 6, 4);
         _lblDriver.ForeColor = Theme.TextMuted;
         _lblDriver.BackColor = Color.Transparent;
 
-        _txtDriver.Location = new Point(418, 11);
-        _txtDriver.Width = 300;
-        _txtDriver.BorderStyle = BorderStyle.FixedSingle;
+        _txtDriver.Margin = new Padding(0, 3, 0, 0);
         _txtDriver.Text = @"drivers\RTCore64.sys";
-        _txtDriver.ForeColor = Theme.TextMuted;
+
+        options.Controls.AddRange(new Control[] { _chkDeep, _chkKernel, _lblDriver, _txtDriver });
 
         _actions.Location = new Point(14, 50);
         _actions.Size = new Size(760, 40);
@@ -366,7 +355,7 @@ public sealed class MainForm : Form
 
         _footer.Controls.AddRange(new Control[]
         {
-            _chkDeep, _chkKernel, _lblDriver, _txtDriver, _actions, _btnClean,
+            options, _actions, _btnClean,
         });
 
         _footer.Resize += (_, _) =>
@@ -374,6 +363,7 @@ public sealed class MainForm : Form
             _btnClean.Location = new Point(_footer.Width - _btnClean.Width - 20, 48);
             var room = _btnClean.Left - _actions.Left - 20;
             _actions.Width = Math.Max(200, room);
+            options.Width = Math.Max(300, room);
         };
 
         _btnRescan.Click += async (_, _) => await ScanAsync();
@@ -407,6 +397,9 @@ public sealed class MainForm : Form
 
         _statusText.Text = "就绪";
         _statusText.ForeColor = Theme.TextMuted;
+        // Spring 占满剩余空间，把右侧时间推到最右（仅靠 Alignment.Right 不会生效）
+        _statusText.Spring = true;
+        _statusText.TextAlign = ContentAlignment.MiddleLeft;
 
         _statusTime.Text = "";
         _statusTime.ForeColor = Theme.TextMuted;
@@ -429,13 +422,35 @@ public sealed class MainForm : Form
             return;
         }
 
+        // 按日志级别着色，分级信息一眼可辨
+        var color = LogColor(line);
+        _logBox.SelectionStart = _logBox.TextLength;
+        _logBox.SelectionLength = 0;
+        _logBox.SelectionColor = color;
         _logBox.AppendText(line + Environment.NewLine);
+        _logBox.SelectionColor = _logBox.ForeColor;
 
+        // 裁剪超出的旧行：直接删掉前 1000 行的字符，保留 RTF 着色（重置 Lines 会洗掉颜色）
         if (_logBox.Lines.Length > 4000)
-            _logBox.Lines = _logBox.Lines.Skip(_logBox.Lines.Length - 3000).ToArray();
+        {
+            var cut = _logBox.GetFirstCharIndexFromLine(1000);
+            if (cut > 0)
+            {
+                _logBox.Select(0, cut);
+                _logBox.SelectedText = "";
+            }
+        }
 
         _logBox.SelectionStart = _logBox.TextLength;
         _logBox.ScrollToCaret();
+    }
+
+    private static Color LogColor(string line)
+    {
+        if (line.Contains("[ERROR]")) return Theme.Danger;
+        if (line.Contains("[WARN")) return Color.FromArgb(217, 119, 6);    // 琥珀色，比红色温和
+        if (line.Contains("[OK")) return Theme.Success;
+        return Color.FromArgb(51, 65, 85);                                  // 深石板灰
     }
 
     // ══════════════════════════ 动作 ══════════════════════════
@@ -607,48 +622,121 @@ public sealed class MainForm : Form
         }
     }
 
-    private void OnRestore(object? sender, EventArgs e)
+    private async void OnRestore(object? sender, EventArgs e)
     {
-        var services = ServiceHelper.Scan();
-        foreach (var svc in services)
-            ServiceHelper.RestoreAutoStart(svc);
+        if (_busy) return;
+        SetBusy(true, "正在还原服务启动类型...");
 
-        MessageBox.Show(this,
-            $"已将 {services.Count} 个 ACE 服务还原为「手动启动」。\n\n" +
-            "注意：若 ACE 文件已被删除，需要重新启动游戏才会重新部署。",
-            "还原完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        try
+        {
+            // 全量注册表扫描 + ChangeServiceConfig 是慢操作，放后台线程避免 UI 卡死
+            var count = await Task.Run(() =>
+            {
+                var services = ServiceHelper.Scan();
+                foreach (var svc in services)
+                    ServiceHelper.RestoreAutoStart(svc);
+                return services.Count;
+            });
+
+            MessageBox.Show(this,
+                $"已将 {count} 个 ACE 服务还原为「手动启动」。\n\n" +
+                "注意：若 ACE 文件已被删除，需要重新启动游戏才会重新部署。",
+                "还原完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"还原服务失败: {ex.Message}");
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
-    private void OnDiagnose(object? sender, EventArgs e)
+    private async void OnDiagnose(object? sender, EventArgs e)
     {
-        var sb = new System.Text.StringBuilder();
-        sb.AppendLine($"操作系统      : {Environment.OSVersion.Version}  (Build {Environment.OSVersion.Version.Build})");
-        sb.AppendLine($"管理员权限    : {(ElevationHelper.IsAdministrator() ? "是" : "否")}");
-        sb.AppendLine($"测试签名模式  : {(ElevationHelper.TestSigningEnabled() ? "已启用" : "未启用")}");
-        sb.AppendLine($"已启用特权    : {string.Join(", ", PrivilegeHelper.EnabledPrivileges)}");
-        sb.AppendLine();
+        if (_busy) return;
+        SetBusy(true, "正在收集诊断信息...");
 
-        var off = KernelProcessTools.GetOffsets();
-        sb.AppendLine("EPROCESS 偏移（当前 Build）:");
-        sb.AppendLine($"  UniqueProcessId    = 0x{off.UniqueProcessId:X}");
-        sb.AppendLine($"  ActiveProcessLinks = 0x{off.ActiveProcessLinks:X}");
-        sb.AppendLine($"  Protection         = 0x{off.Protection:X}");
-        sb.AppendLine($"  ImageFileName      = 0x{off.ImageFileName:X}");
-        sb.AppendLine();
+        // 后台线程不能读 WinForms 控件，先在 UI 线程取值
+        var kernelEnabled = _chkKernel.Checked;
+        var driverPath = ResolveDriverPath();
 
-        var procs = ProcessScanner.Scan();
-        sb.AppendLine($"ACE 进程 {procs.Count} 个:");
-        foreach (var p in procs)
-            sb.AppendLine($"  {p.Name,-32} PID={p.Pid,-7} {p.ProtectionText}");
+        try
+        {
+            // bcdedit / 进程枚举 / 服务枚举都是阻塞调用，放后台线程
+            var text = await Task.Run(() =>
+            {
+                var sb = new System.Text.StringBuilder();
+                sb.AppendLine($"操作系统      : {Environment.OSVersion.Version}  (Build {Environment.OSVersion.Version.Build})");
+                sb.AppendLine($"管理员权限    : {(ElevationHelper.IsAdministrator() ? "是" : "否")}");
+                sb.AppendLine($"测试签名模式  : {(ElevationHelper.TestSigningEnabled() ? "已启用" : "未启用")}");
+                sb.AppendLine($"已启用特权    : {string.Join(", ", PrivilegeHelper.EnabledPrivileges)}");
+                sb.AppendLine();
 
-        var svcs = ServiceHelper.Scan();
-        sb.AppendLine();
-        sb.AppendLine($"ACE 服务 / 驱动 {svcs.Count} 个:");
-        foreach (var s in svcs)
-            sb.AppendLine($"  {s.Name,-26} {s.KindText,-8} {s.StartText,-8} {s.ImagePath}");
+                sb.AppendLine("EPROCESS 偏移（运行时解析）:");
 
-        Log.Info("诊断信息已生成");
-        MessageBox.Show(this, sb.ToString(), "内核诊断", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (kernelEnabled && !string.IsNullOrEmpty(driverPath) && File.Exists(driverPath))
+                {
+                    if (ByovdLoader.Load(driverPath, "AceCleanerDiagByovd", out var loadDetail))
+                    {
+                        try
+                        {
+                            using var mem = new RtcCore64Memory();
+                            var samples = ProcessScanner.ScanProtectionSamples();
+                            sb.AppendLine($"  样本: 正 {samples.Count(s => s.Protection > 0)} / " +
+                                          $"负 {samples.Count(s => s.Protection == 0)}");
+
+                            var offs = RuntimeEprocessResolver.Resolve(mem, samples, out var resolveDiag);
+                            sb.AppendLine($"  {resolveDiag}");
+                            if (offs is not null)
+                            {
+                                sb.AppendLine($"  UniqueProcessId    = 0x{offs.UniqueProcessId:X}");
+                                sb.AppendLine($"  ActiveProcessLinks = 0x{offs.ActiveProcessLinks:X}");
+                                sb.AppendLine($"  Protection         = {(offs.Protection >= 0 ? $"0x{offs.Protection:X}" : "未解析")}");
+                                sb.AppendLine($"  ImageFileName      = {(offs.ImageFileName >= 0 ? $"0x{offs.ImageFileName:X}" : "未解析")}");
+                            }
+                        }
+                        finally
+                        {
+                            ByovdLoader.Unload("AceCleanerDiagByovd", out _);
+                        }
+                    }
+                    else
+                    {
+                        sb.AppendLine($"  BYOVD 驱动加载失败: {loadDetail}");
+                    }
+                }
+                else
+                {
+                    sb.AppendLine("  未解析（勾选「启用内核兜底」并提供有效驱动后可现场解析）");
+                }
+                sb.AppendLine();
+
+                var procs = ProcessScanner.Scan();
+                sb.AppendLine($"ACE 进程 {procs.Count} 个:");
+                foreach (var p in procs)
+                    sb.AppendLine($"  {p.Name,-32} PID={p.Pid,-7} {p.ProtectionText}");
+
+                var svcs = ServiceHelper.Scan();
+                sb.AppendLine();
+                sb.AppendLine($"ACE 服务 / 驱动 {svcs.Count} 个:");
+                foreach (var s in svcs)
+                    sb.AppendLine($"  {s.Name,-26} {s.KindText,-8} {s.StartText,-8} {s.ImagePath}");
+                return sb.ToString();
+            });
+
+            Log.Info("诊断信息已生成");
+            MessageBox.Show(this, text, "内核诊断", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"生成诊断信息失败: {ex.Message}");
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
     private void OnOpenLog(object? sender, EventArgs e)
@@ -679,43 +767,27 @@ public sealed class MainForm : Form
 
     private void RenderReport(ScanReport report)
     {
-        _lvProcess.BeginUpdate();
-        _lvProcess.Items.Clear();
-        foreach (var p in report.Processes)
-        {
-            var item = new ListViewItem(new[]
+        _gridProcess.Fill(report.Processes.Select(p => (
+            new[]
             {
                 p.Pid.ToString(), p.ParentPid.ToString(), p.Name, p.ProtectionText, p.Path,
-            });
-            if (p.Protected) item.ForeColor = Theme.Danger;
-            _lvProcess.Items.Add(item);
-        }
-        _lvProcess.EndUpdate();
+            },
+            p.Protected ? Theme.Danger : (Color?)null)));
 
-        _lvService.BeginUpdate();
-        _lvService.Items.Clear();
-        foreach (var s in report.Services)
-        {
-            var item = new ListViewItem(new[]
+        _gridService.Fill(report.Services.Select(s => (
+            new[]
             {
                 s.Name, s.KindText, s.StartText, s.DisplayName, s.ImagePath,
-            });
-            if (s.IsDriver) item.ForeColor = Color.FromArgb(30, 64, 175);
-            _lvService.Items.Add(item);
-        }
-        _lvService.EndUpdate();
+            },
+            s.IsDriver ? (Color?)Color.FromArgb(30, 64, 175) : null)));
 
-        _lvFiles.BeginUpdate();
-        _lvFiles.Items.Clear();
-        foreach (var t in report.Targets)
-        {
-            _lvFiles.Items.Add(new ListViewItem(new[]
+        _gridFiles.Fill(report.Targets.Select(t => (
+            new[]
             {
                 t.Source, t.IsDirectory ? "目录" : "文件", t.SizeText,
                 t.FileCount.ToString(), t.Path,
-            }));
-        }
-        _lvFiles.EndUpdate();
+            },
+            (Color?)null)));
 
         _cardService.Value = report.TotalServices.ToString();
         _cardProcess.Value = report.TotalProcesses.ToString();

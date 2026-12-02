@@ -29,6 +29,57 @@ internal static class Program
 
         PrivilegeHelper.EnableAll();
 
+        // 调试用：输出 EPROCESS 字段定位所用的正负样本
+        if (Has(args, "--samples"))
+        {
+            var samples = ProcessScanner.ScanProtectionSamples();
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"Protection 样本 {samples.Count} 个" +
+                          $"（正 {samples.Count(s => s.Protection > 0)} / 负 {samples.Count(s => s.Protection == 0)}）:");
+            foreach (var s in samples)
+                sb.AppendLine($"  PID={s.Pid,-8} prot=0x{s.Protection:X2}");
+
+            var text = sb.ToString();
+            Console.WriteLine(text);
+
+            // 支持落盘，便于提权后（新控制台）回读结果
+            var outPath = GetValue(args, "--out");
+            if (!string.IsNullOrEmpty(outPath))
+            {
+                try
+                {
+                    File.WriteAllText(outPath, text, System.Text.Encoding.UTF8);
+                    Console.WriteLine($"(已写入 {outPath})");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"(写文件失败: {ex.Message})");
+                }
+            }
+
+            return 0;
+        }
+
+        // 调试用：验证「映像路径反推安装目录」逻辑
+        // 用法: acecli --infer "\??\D:\Games\X\AntiCheatExpert\ACE-BASE.sys"
+        if (GetValue(args, "--infer") is { } inferPath)
+        {
+            var fake = new List<AceService>
+            {
+                new() { Name = "AceInferProbe", ImagePath = inferPath },
+            };
+
+            var inferred = FileCleaner.Scan(false, fake);
+            Console.WriteLine($"反推目标 {inferred.Count} 个（来源=服务反推）:");
+            foreach (var t in inferred.Where(x => x.Source == "服务反推"))
+                Console.WriteLine($"  {t.Path}  ({t.SizeText}, {t.FileCount} 文件)");
+
+            if (!inferred.Any(x => x.Source == "服务反推"))
+                Console.WriteLine("  (未反推出任何目标)");
+
+            return 0;
+        }
+
         var engine = new CleanupEngine();
         var report = engine.Scan(deep);
 
@@ -84,4 +135,14 @@ internal static class Program
 
     private static bool Has(string[] args, string flag) =>
         args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
+
+    private static string? GetValue(string[] args, string flag)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase))
+                return args[i + 1];
+        }
+        return null;
+    }
 }

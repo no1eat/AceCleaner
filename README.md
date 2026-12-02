@@ -60,7 +60,34 @@ ACE 是三层结构，杀用户态进程等于捅马蜂窝：
 | T3 | 线程全挂起 `SuspendThread`（压制而非杀死） | 同上 | 兜底 |
 | T4 | **BYOVD 清 PPL → 回落到 T0** | 可加载签名驱动 | PPL 场景唯一解 |
 
-T4 需要自备具备任意内核读写原语的驱动，放入 `src/AceCleaner/bin/.../drivers/`，默认路径 `drivers\RTCore64.sys`。
+T4 需要自备具备任意内核读写原语的驱动，放入产物目录的 `drivers\` 下，默认路径 `drivers\RTCore64.sys`。
+
+### 3.1 T4 的 EPROCESS 字段定位
+
+内核路径必须知道 `_EPROCESS` 中四个字段的偏移，而微软每次重新编译 ntoskrnl 都会让结构体整体位移。因此**不再维护版本偏移表**，改为运行时从内存特征自行推导（`Core/KernelBridge.cs` → `RuntimeEprocessResolver`）：
+
+| 字段 | 定位锚点 |
+|---|---|
+| `UniqueProcessId` | System 进程 PID 恒为 4，在 System EPROCESS 块内扫描 `qword == 4` |
+| `ActiveProcessLinks` | 先试 `pidOff + 8` 快速路径（历史布局均为此），未命中再在 0x200 范围内按链自洽性验证 |
+| `Protection` | **正负样本矩阵**：所有 PPL 进程在该位置等于各自保护级别，所有普通进程该位置必须为 0 |
+| `ImageFileName` | System 块内搜索 `"System\0"`（要求后跟 NUL，避免命中 `SystemRoot`） |
+
+**Protection 是唯一会被写入的字段，所以校验最严**：必须恰好存在一个候选偏移同时满足全部样本。任何一步不满足都返回失败，内核兜底直接中止——写错偏移的代价是蓝屏，宁可放弃。
+
+**前置条件：必须管理员权限。** `lsass` / `csrss` 的 DACL 只放行 Administrators，普通权限拿不到 PPL 正样本，此时解析会明确报「无 PPL 正样本」并拒绝执行。
+
+验证方式：
+
+```bash
+# 管理员命令行
+acecli.exe --samples
+```
+
+正常应看到若干正样本（`lsass` 为 `0x41`、`csrss` 为 `0x61` 之类的 PPL 字节）。若「正 0」，说明权限不足或系统未启用 RunAsPPL。
+
+> 实测记录（Windows 11 Build 26100，`RunAsPPL=2` 已由 UEFI 锁定）：
+> 管理员下 lsass(1636)/csrss 可提供正样本；普通权限下 OpenProcess 被 DACL 拒绝，采样只剩负样本——这是预期的权限边界，不是缺陷。
 
 ---
 
@@ -74,6 +101,7 @@ AceCleaner/
 ├── tools/
 │   ├── make-icon.ps1             # 生成 app.ico（7 个尺寸的 PNG-in-ICO）
 │   ├── mklnk/                    # 创建 .lnk 快捷方式的小工具（IShellLink）
+│   ├── shot/                     # 真实抓屏工具（CopyFromScreen，正确处理 WndProc 自绘控件）
 │   └── ui-preview.png            # 界面快照
 └── src/
     ├── AceCleaner/                 # WinForms GUI（requireAdministrator）
@@ -96,7 +124,7 @@ AceCleaner/
     │   │   ├── ServiceHelper.cs    # 服务枚举/禁用/停止/删除 + ACL 修复
     │   │   ├── FileCleaner.cs      # 落点扫描 + 递归强删 + 重启删除
     │   │   ├── DeepUninstaller.cs  # 深度卸载：服务注册项 / 注册表 / 快捷方式
-    │   │   ├── KernelBridge.cs     # BYOVD 抽象 + EPROCESS 偏移 + PPL 清除
+    │   │   ├── KernelBridge.cs     # BYOVD 抽象 + EPROCESS 运行时字段定位 + PPL 清除
     │   │   └── CleanupEngine.cs    # 五阶段编排
     │   └── Native/
     │       └── NativeMethods.cs    # 全部 P/Invoke
@@ -146,6 +174,10 @@ acecli.exe --kernel            # 启用 BYOVD 兜底
 启动即自动扫描一次。所有耗时操作在后台线程执行，界面不阻塞。
 
 > 界面快照见 `tools/ui-preview.png`（快照为降权预览版，徽标显示「受限」；正常启动时显示绿色「管理员」）。
+
+界面元素说明：标签栏与列表均为自绘。`AceTabControl` 在 `WndProc` 里覆盖绘制整条标签带（`TabControl.BackColor` 对原生控件无效、`DrawItem` 时序不可靠），`ThemedListView` 用 `OwnerDraw` 实现列头底色、隔行浅色、整行选中高亮与单元格内边距。
+
+> **抓屏调试注意**：用 `Form.DrawToBitmap` 截不到上述 `WndProc` 自绘的内容——它走 `WM_PRINT` 而非 `WM_PAINT`。需要真实外观时用 `tools/shot`（`CopyFromScreen`，已声明 DPI 感知，否则 125% 缩放下会被裁掉右下角）。
 
 ### 5.2 部署到桌面
 
@@ -216,6 +248,32 @@ acecli.exe --kernel            # 启用 BYOVD 兜底
 对应代码：`Core/CleanupEngine.Run()` 里按 `CleanupOptions` 的四个布尔开关分段执行；
 `MainForm.OptKillOnly()` = `{ DisableServices=false, StopServices=true, DeleteFiles=false }`；
 `MainForm.OptFilesOnly()` = `{ DisableServices=false, StopServices=false, KillProcesses=false, DeleteFiles=true }`。
+
+#### 非系统盘安装的定位
+
+ACE 有两种分发方式：独立安装（固定在 `C:\Program Files\AntiCheatExpert`），
+以及随游戏分发（装在游戏目录下，可在任意盘）。后者靠固定路径清单找不到。
+
+因此扫描阶段会从**服务注册项的 `ImagePath`** 与**进程映像路径**反推安装目录
+（`FileCleaner.InferFromImagePath`）：去掉 `\??\` / `\SystemRoot\` 前缀后向上最多 6 层，
+取**最上层**的 `AntiCheatExpert` / `ACEGuard` / `SGuard` 目录。
+
+服务注册项存的是绝对路径，与盘符无关，所以装 D/E/Z 盘都能定位；
+而且这是纯字符串处理，毫秒级完成，不需要全盘扫描。
+
+去重按**包含关系**判定（`IsCoveredByExisting`）。反推很容易产出现有目录的子路径
+（如 `...\AntiCheatExpert\SGuard`），若只做「完全相同」去重，会虚增统计体积
+并让同一批文件被重复删除。
+
+```bash
+# 验证反推逻辑
+acecli.exe --infer "\??\D:\Games\X\AntiCheatExpert\ACE-BASE.sys"
+# 输出：D:\Games\X\AntiCheatExpert  (目录，整包都会被清理)
+```
+
+> 实测（Windows 11 26100）：在 `D:\AceTest\AntiCheatExpert` 造 3 个假文件后，
+> 默认扫描仍报 5 个落点——反推只认**已注册服务**指向的路径，不会误扫无关目录；
+> 传入伪造的 `ImagePath` 时能正确定位到该目录，深层 `SGuard\x64` 下的路径也能上溯到根。
 
 #### 「删除文件」的具体含义
 
@@ -337,7 +395,7 @@ git diff                   # 未暂存的差异
 
 ### 主要技术难点
 
-1. **EPROCESS 偏移随 Windows 版本漂移**。当前用 build 映射表 + `PsInitialSystemProcess` 符号解析，Win11 24H2/25H2 需要现场用 `dt nt!_EPROCESS` 校准。建议 M3 增加"从 `ImageFileName` 字符串反推结构基址"的自动探测。
+1. ~~**EPROCESS 偏移随 Windows 版本漂移**~~（已解决）。M3 已实现运行时字段定位：`PID=4` 锚点定位 `UniqueProcessId`，链校验（绕回头部 + 全节点 PID 合法）定位 `ActiveProcessLinks`，PPL 进程用户态保护字节做锚定位 `Protection`，解析失败即中止内核兜底，不写未知偏移。
 2. **DSE / HVCI 拦截 BYOVD**。Win11 22H2+ 默认开启内存完整性，微软易受攻击驱动黑名单会直接拒载。备选路径：`g_CiOptions` patch 关 DSE（需已有一次内核读写，鸡生蛋问题）、或使用 WHQL 签名的合法驱动原语。
 3. **ACE 自更新**。ACE 每次游戏启动会校验并重装组件，本工具的清理由此具备"一次性"特征，需要配合"游戏启动前拦截"或"服务永久禁用 + 启动项清理"才能持久。
 4. **文件占用**。`ACE-BASE.sys` 若已被加载，`DeleteFile` 必然失败，只能 `MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT)`，因此删除必须分"立即"与"重启后"两段完成。
@@ -363,7 +421,7 @@ ACE 官方自带 `C:\Program Files\AntiCheatExpert\Uninstaller.exe`，能干净�
 ## 9. 下一步（M3 优先）
 
 - [ ] 接入可用的 BYOVD 驱动并完成 PPL 场景端到端验证
-- [ ] EPROCESS 偏移自动探测（`ImageFileName` 锚点 + 动态校验）
+- [x] EPROCESS 偏移自动探测（运行时内存特征定位，见 `RuntimeEprocessResolver`）
 - [ ] 增加"游戏启动前自动拦截"：注册表 `Image File Execution Options` 或文件系统过滤
 - [ ] 服务禁用持久化：`Start=4` + 计划任务兜底复核
 - [ ] 产物代码签名，避免被 ACE 驱动当作可疑进程优先处理

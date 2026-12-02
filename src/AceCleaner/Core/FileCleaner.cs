@@ -28,10 +28,16 @@ public sealed class CleanTarget
 public static class FileCleaner
 {
     /// <summary>
-    /// 扫描所有 ACE 落点。deepGameScan=true 时会全盘（固定磁盘）扫描游戏目录，
-    /// 耗时可能数十秒，建议放到后台线程。
+    /// 扫描所有 ACE 落点。
+    /// services / processes 传入后，会从它们的映像路径反推安装目录，
+    /// 从而覆盖「ACE 随游戏安装在非系统盘」的场景，无需启用全盘扫描。
+    /// deepGameScan=true 时会额外全盘（固定磁盘）扫描游戏目录，耗时可能数十秒。
     /// </summary>
-    public static List<CleanTarget> Scan(bool deepGameScan, Action<string>? progress = null)
+    public static List<CleanTarget> Scan(
+        bool deepGameScan,
+        IEnumerable<AceService>? services = null,
+        IEnumerable<AceProcess>? processes = null,
+        Action<string>? progress = null)
     {
         var targets = new List<CleanTarget>();
 
@@ -61,7 +67,27 @@ public static class FileCleaner
             targets.Add(BuildTarget(dir, true, "系统路径"));
         }
 
-        // 2) 驱动目录下的具体 .sys
+        // 2) 从服务 / 进程映像路径反推安装目录。
+        // 服务注册项的 ImagePath 是绝对路径，与盘符无关 —— 比全盘扫描更精准，
+        // 且是零成本（纯字符串处理），能覆盖「ACE 随游戏装在 D/E 盘」的场景。
+        foreach (var inferred in InferTargets(services, processes))
+        {
+            // 反推常会产出已知目录的子路径（如 ...\AntiCheatExpert\SGuard），必须按包含关系去重，
+            // 否则同一批文件会被重复统计与重复删除
+            if (IsCoveredByExisting(targets, inferred)) continue;
+
+            if (File.Exists(inferred))
+            {
+                targets.Add(BuildTarget(inferred, false, "服务反推"));
+            }
+            else if (Directory.Exists(inferred))
+            {
+                progress?.Invoke($"从映像路径反推安装目录: {inferred}");
+                targets.Add(BuildTarget(inferred, true, "服务反推"));
+            }
+        }
+
+        // 3) 驱动目录下的具体 .sys
         var drvDir = AceCatalog.DriverDirectory();
         if (drvDir is not null && Directory.Exists(drvDir))
         {
@@ -69,23 +95,170 @@ public static class FileCleaner
             {
                 var name = Path.GetFileName(sys);
                 if (!AceCatalog.IsDriverName(name)) continue;
+
+                // 反推阶段可能已把同一个 .sys 加进来（ace-game.sys 就是这样），此处去重
+                if (IsCoveredByExisting(targets, sys)) continue;
+
                 targets.Add(BuildTarget(sys, false, "内核驱动"));
             }
         }
 
-        // 3) 游戏目录深扫
+        // 4) 游戏目录深扫
         if (deepGameScan)
         {
             progress?.Invoke("开始全盘扫描游戏目录（可能需要 10~60 秒）...");
             foreach (var dir in ScanGameDirectories(progress))
             {
-                if (targets.Any(t => string.Equals(t.Path, dir, StringComparison.OrdinalIgnoreCase)))
+                if (IsCoveredByExisting(targets, dir))
                     continue;
                 targets.Add(BuildTarget(dir, true, "游戏目录"));
             }
         }
 
         return targets;
+    }
+
+    // ══════════════════ 映像路径反推 ══════════════════
+
+    private static readonly string[] AceRootDirNames =
+    {
+        "AntiCheatExpert", "ACEGuard", "SGuard",
+    };
+
+    /// <summary>汇总服务与进程映像路径反推出的目标（ACE 根目录，或单个 .sys 文件）。</summary>
+    private static IEnumerable<string> InferTargets(
+        IEnumerable<AceService>? services, IEnumerable<AceProcess>? processes)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (services is not null)
+        {
+            foreach (var svc in services)
+            {
+                foreach (var p in InferFromImagePath(svc.ImagePath))
+                {
+                    if (seen.Add(p)) yield return p;
+                }
+            }
+        }
+
+        if (processes is not null)
+        {
+            foreach (var proc in processes)
+            {
+                foreach (var p in InferFromImagePath(proc.Path))
+                {
+                    if (seen.Add(p)) yield return p;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 从映像路径推导 ACE 根目录。
+    /// 可执行文件取所在安装目录；驱动文件也优先取整个安装目录（非系统盘的 ACE 目录要一并清理），
+    /// 只有位于系统 drivers 目录下的驱动才交给主流程第 3 步统一处理。
+    /// </summary>
+    private static IEnumerable<string> InferFromImagePath(string? rawPath)
+    {
+        var path = NormalizeImagePath(rawPath);
+        if (string.IsNullOrEmpty(path)) yield break;
+
+        var dir = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(dir)) yield break;
+
+        var isSys = path.EndsWith(".sys", StringComparison.OrdinalIgnoreCase);
+
+        // 系统 drivers 目录下的驱动：主流程第 3 步会按 .sys 白名单逐个处理
+        if (isSys)
+        {
+            var drvDir = AceCatalog.DriverDirectory();
+            if (drvDir is not null && string.Equals(dir, drvDir, StringComparison.OrdinalIgnoreCase))
+                yield break;
+        }
+
+        // 向上找 ACE 根目录
+        var root = FindAceRoot(dir);
+        if (root is not null)
+        {
+            yield return root;
+            yield break;
+        }
+
+        // 找不到根目录时，仅把存在的 .sys 作为单文件目标
+        if (isSys && File.Exists(path))
+            yield return path;
+    }
+
+    /// <summary>
+    /// 从给定目录向上最多 6 层，返回**最上层**的 ACE 根目录。
+    /// 必须取最上层：ACE 5.x 的路径形如 AntiCheatExpert\SGuard\x64\SGuardSvc64.exe，
+    /// 停在 SGuard 会漏掉同级的 ACE-BASE.sys 等文件。
+    /// </summary>
+    private static string? FindAceRoot(string? startDir)
+    {
+        var dir = startDir;
+        string? best = null;
+
+        for (var depth = 0; depth < 6 && !string.IsNullOrEmpty(dir); depth++)
+        {
+            var leaf = Path.GetFileName(dir);
+
+            foreach (var name in AceRootDirNames)
+            {
+                if (string.Equals(name, leaf, StringComparison.OrdinalIgnoreCase))
+                {
+                    best = dir;   // 记录后继续向上，最终取最外层
+                    break;
+                }
+            }
+
+            dir = Path.GetDirectoryName(dir);
+        }
+
+        return best;
+    }
+
+    /// <summary>
+    /// 规范化 ImagePath：去引号、去 \??\ 与 \SystemRoot\ 前缀、补全相对路径。
+    /// 例：\??\D:\Games\X\AntiCheatExpert\ACE-BASE.sys → D:\Games\X\AntiCheatExpert\ACE-BASE.sys
+    ///     \SystemRoot\System32\drivers\ace-game.sys → %Windows%\System32\drivers\ace-game.sys
+    /// </summary>
+    private static string? NormalizeImagePath(string? imagePath)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath)) return null;
+
+        var p = imagePath.Trim().Trim('"')
+            .Replace(@"\??\", "", StringComparison.OrdinalIgnoreCase)
+            .Replace(@"\SystemRoot\", "", StringComparison.OrdinalIgnoreCase);
+
+        if (!Path.IsPathRooted(p))
+        {
+            var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            if (string.IsNullOrEmpty(win)) return null;
+            p = Path.Combine(win, p);
+        }
+
+        return p;
+    }
+
+    /// <summary>
+    /// 判定路径是否已被现有目标覆盖：完全相同，或位于某个目录目标之下。
+    /// 反推与全盘扫描都很容易和已知目录产生重叠目标（例如反推出 ...\AntiCheatExpert\SGuard，
+    /// 而 ...\AntiCheatExpert 已经在列表里），不去重会导致体积虚增、同一批文件被重复删除。
+    /// </summary>
+    private static bool IsCoveredByExisting(IReadOnlyCollection<CleanTarget> targets, string path)
+    {
+        foreach (var t in targets)
+        {
+            if (string.Equals(t.Path, path, StringComparison.OrdinalIgnoreCase)) return true;
+            if (!t.IsDirectory) continue;
+
+            var prefix = t.Path.TrimEnd('\\') + "\\";
+            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+
+        return false;
     }
 
     private static CleanTarget BuildTarget(string path, bool isDir, string source)
@@ -324,7 +497,7 @@ public static class FileCleaner
         {
             if (!File.Exists(file))
             {
-                target.DeletedFiles++;
+                // 文件已被先行流程删除，不算本次删除数，避免虚增统计
                 return true;
             }
 

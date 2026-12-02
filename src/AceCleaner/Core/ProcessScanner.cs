@@ -94,43 +94,121 @@ public static class ProcessScanner
     /// </summary>
     private static void FillProtection(AceProcess proc)
     {
-        var handle = NativeMethods.OpenProcess(
-            NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, proc.Pid);
-        if (handle == IntPtr.Zero) return;
+        var raw = QueryProtectionByte(proc.Pid);
+        if (raw is null) return;
+
+        proc.ProtectionByte = raw.Value;
+
+        var type = raw.Value & 0x07;
+        var level = (raw.Value >> 4) & 0x0F;
+
+        proc.Protected = level > 0;
+        proc.ProtectionText = level switch
+        {
+            0 => "None",
+            1 => $"PPL-Light (type={type})",
+            2 => $"PPL-Full  (type={type})",
+            _ => $"Unknown(0x{raw.Value:X2})",
+        };
+    }
+
+    /// <summary>读取单个进程的 PS_PROTECTION 原始字节；打不开或查询失败返回 null。</summary>
+    private static byte? QueryProtectionByte(int pid)
+    {
+        if (pid <= 0) return null;
+
+        // ProcessProtectionInformation 官方要求 PROCESS_QUERY_INFORMATION；
+        // 先试更宽松的 LIMITED（普通进程足够），失败再退到 QUERY_INFORMATION。
+        // PPL 进程（lsass / csrss）的 DACL 只放行 Administrators，必须管理员 + SeDebug 才能打开。
+        ReadOnlySpan<uint> accesses = stackalloc uint[]
+        {
+            NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION,
+            NativeMethods.PROCESS_QUERY_INFORMATION,
+        };
 
         var buf = Marshal.AllocHGlobal(4);
         try
         {
-            Marshal.WriteInt32(buf, 0);
-            var status = NativeMethods.NtQueryInformationProcess(
-                handle, NativeMethods.ProcessProtectionInformation, buf, 4, out _);
-
-            if (NativeMethods.NtFailed(status)) return;
-
-            var raw = Marshal.ReadByte(buf);
-            proc.ProtectionByte = raw;
-
-            var type = raw & 0x07;
-            var level = (raw >> 4) & 0x0F;
-
-            proc.Protected = level > 0;
-            proc.ProtectionText = level switch
+            foreach (var access in accesses)
             {
-                0 => "None",
-                1 => $"PPL-Light (type={type})",
-                2 => $"PPL-Full  (type={type})",
-                _ => $"Unknown(0x{raw:X2})",
-            };
-        }
-        catch
-        {
-            // 忽略
+                var handle = NativeMethods.OpenProcess(access, false, pid);
+                if (handle == IntPtr.Zero) continue;
+
+                try
+                {
+                    Marshal.WriteInt32(buf, 0);
+                    var status = NativeMethods.NtQueryInformationProcess(
+                        handle, NativeMethods.ProcessProtectionInformation, buf, 4, out _);
+
+                    if (!NativeMethods.NtFailed(status))
+                        return Marshal.ReadByte(buf);
+                }
+                finally
+                {
+                    NativeMethods.CloseHandle(handle);
+                }
+            }
+
+            return null;
         }
         finally
         {
             Marshal.FreeHGlobal(buf);
-            NativeMethods.CloseHandle(handle);
         }
+    }
+
+    /// <summary>
+    /// 枚举**全系统**进程的 PS_PROTECTION，作为 EPROCESS 字段定位的正负样本。
+    /// 正样本按保护级别分组取样（级别种类越多，Protection 偏移越容易唯一确定），
+    /// 负样本取普通进程，用来约束「同一位置在未受保护进程上必须为 0」。
+    /// 注意：不要只取 ACE 进程 —— lsass / csrss / services 这些系统 PPL 进程才是稳定锚点。
+    /// </summary>
+    public static List<ProtectionSample> ScanProtectionSamples(int maxPerKind = 6)
+    {
+        var all = new List<ProtectionSample>();
+
+        var snapshot = NativeMethods.CreateToolhelp32Snapshot(NativeMethods.TH32CS_SNAPPROCESS, 0);
+        if (snapshot == (IntPtr)(-1)) return all;
+
+        try
+        {
+            var entry = new NativeMethods.PROCESSENTRY32W
+            {
+                dwSize = (uint)Marshal.SizeOf<NativeMethods.PROCESSENTRY32W>(),
+            };
+
+            if (!NativeMethods.Process32First(snapshot, ref entry)) return all;
+
+            do
+            {
+                var pid = (int)entry.th32ProcessID;
+                if (pid <= 0) continue;
+
+                var prot = QueryProtectionByte(pid);
+                if (prot is null) continue;
+
+                all.Add(new ProtectionSample((uint)pid, prot.Value));
+
+            } while (NativeMethods.Process32Next(snapshot, ref entry));
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(snapshot);
+        }
+
+        var positives = all
+            .Where(s => s.Protection > 0)
+            .GroupBy(s => s.Protection)
+            .SelectMany(g => g.Take(2))
+            .Take(maxPerKind)
+            .ToList();
+
+        var negatives = all
+            .Where(s => s.Protection == 0)
+            .Take(maxPerKind)
+            .ToList();
+
+        return positives.Concat(negatives).ToList();
     }
 
     /// <summary>枚举指定进程的所有线程 ID（用于挂起兜底策略）。</summary>

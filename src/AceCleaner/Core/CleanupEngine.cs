@@ -71,7 +71,9 @@ public sealed class CleanupEngine
         report.Services.AddRange(ServiceHelper.Scan());
         Log.Info($"发现 ACE 服务/驱动 {report.Services.Count} 个");
 
-        report.Targets.AddRange(FileCleaner.Scan(deepGameScan, _log));
+        // 把已扫到的服务 / 进程一起传进去：它们携带绝对映像路径，
+        // 能反推出非系统盘的 ACE 安装目录，比全盘扫描更精准
+        report.Targets.AddRange(FileCleaner.Scan(deepGameScan, report.Services, report.Processes, _log));
         Log.Info($"发现 ACE 文件落点 {report.Targets.Count} 个，合计 {report.Targets.Sum(t => t.TotalBytes) / 1024.0 / 1024:F2} MB");
 
         return report;
@@ -141,12 +143,12 @@ public sealed class CleanupEngine
             Log.Info("── 阶段 4：删除残留文件 ──────────────────");
             foreach (var t in report.Targets)
             {
-                var ok = FileCleaner.Delete(t, opt.DryRun, opt.PreserveUninstaller);
-                if (!ok) result.FilesFailed += t.FailedFiles;
+                FileCleaner.Delete(t, opt.DryRun, opt.PreserveUninstaller);
+                // 成败与计数解耦：DeleteDirectoryTree 的返回值只反映根目录删除结果，
+                // 单文件失败必须无条件累加，否则会产出"X 已删 / 0 失败"的假报告
                 result.FilesDeleted += t.DeletedFiles;
+                result.FilesFailed += t.FailedFiles;
                 if (t.PendingReboot) result.RebootRequired = true;
-
-                if (opt.DryRun) continue;
             }
         }
 
@@ -178,7 +180,7 @@ public sealed class CleanupEngine
         Log.Info("── 阶段 5：复核 ──────────────────────────");
         var remainProc = ProcessScanner.Scan();
         var remainSvc = ServiceHelper.Scan();
-        var remainFiles = FileCleaner.Scan(false);
+        var remainFiles = FileCleaner.Scan(false, remainSvc, remainProc);
 
         Log.Info($"复核结果：进程 {remainProc.Count} / 服务 {remainSvc.Count} / 文件落点 {remainFiles.Count}");
 
@@ -231,8 +233,26 @@ public sealed class CleanupEngine
                 return sb.ToString();
             }
 
-            var offsets = KernelProcessTools.GetOffsets();
-            Log.Info($"使用 EPROCESS 偏移: pid=0x{offsets.UniqueProcessId:X} links=0x{offsets.ActiveProcessLinks:X} prot=0x{offsets.Protection:X}");
+            // 正负样本取自**全系统**进程，而不是只看 ACE 进程 ——
+            // lsass / csrss / services 这些常驻 PPL 进程才是稳定锚点
+            var samples = ProcessScanner.ScanProtectionSamples();
+            Log.Info($"Protection 样本: 正 {samples.Count(s => s.Protection > 0)} 个 / " +
+                     $"负 {samples.Count(s => s.Protection == 0)} 个");
+
+            // 运行时从内存特征定位 EPROCESS 字段，不再依赖硬编码偏移表
+            var offsets = RuntimeEprocessResolver.Resolve(mem, samples, out var resolveDiag);
+            Log.Info(resolveDiag);
+
+            if (offsets is null || offsets.Protection < 0)
+            {
+                var msg = "EPROCESS 字段运行时解析失败，内核兜底中止（拒绝按猜测写内核）";
+                Log.Error(msg);
+                sb.AppendLine(msg);
+                return sb.ToString();
+            }
+
+            Log.Info($"使用 EPROCESS 偏移(运行时解析): pid=0x{offsets.UniqueProcessId:X} " +
+                     $"links=0x{offsets.ActiveProcessLinks:X} prot=0x{offsets.Protection:X}");
 
             foreach (var rep in protectedProcs)
             {

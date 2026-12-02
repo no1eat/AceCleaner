@@ -97,21 +97,39 @@ public static class ProcessKiller
         return report;
     }
 
-    /// <summary>多轮终止：应对"服务立刻拉起"的守护行为。</summary>
+    /// <summary>
+    /// 多轮终止：应对"服务立刻拉起"的守护行为。
+    /// 每轮重新扫描进程列表 —— 守护会用**新 PID** 拉起进程，只重试旧 PID 永远杀不干净。
+    /// 返回结果按 PID 去重，保留每个进程的最终状态，避免汇总时分子大于分母。
+    /// </summary>
     public static List<KillReport> KillLoop(IEnumerable<AceProcess> processes, int rounds = 5, int delayMs = 400)
     {
-        var all = new List<KillReport>();
+        var latestByPid = new Dictionary<int, KillReport>();
         var pending = processes.ToList();
 
         for (var round = 1; round <= rounds && pending.Count > 0; round++)
         {
-            if (round > 1) Thread.Sleep(delayMs);
+            if (round > 1)
+            {
+                Thread.Sleep(delayMs);
+
+                // 守护可能已用新 PID 拉起进程，把新出现的 ACE 进程并入待杀列表
+                foreach (var p in ProcessScanner.Scan())
+                {
+                    if (pending.All(x => x.Pid != p.Pid) &&
+                        latestByPid.All(x => x.Key != p.Pid))
+                    {
+                        Log.Warn($"发现守护拉起的新进程: {p.Name} (PID {p.Pid})");
+                        pending.Add(p);
+                    }
+                }
+            }
 
             var next = new List<AceProcess>();
             foreach (var p in pending)
             {
                 var r = Kill(p);
-                all.Add(r);
+                latestByPid[p.Pid] = r;   // 覆盖旧记录，只留最终状态
 
                 if (!r.Success && r.Outcome != KillOutcome.AlreadyExited)
                     next.Add(p);
@@ -122,7 +140,7 @@ public static class ProcessKiller
                 Log.Info($"第 {round} 轮后仍有 {pending.Count} 个 ACE 进程存活（疑似守护拉起），继续重试");
         }
 
-        return all;
+        return latestByPid.Values.OrderBy(r => r.Pid).ToList();
     }
 
     // ────────────────────────────────────────────────────────────
