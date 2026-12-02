@@ -253,6 +253,35 @@ acecli.exe --kernel            # 启用 BYOVD 兜底
 因为单独删文件会让 ACE 处于半残状态，游戏启动时可能报完整性校验失败。
 只想省内存/CPU、完全不想动文件，用「终止进程」。
 
+### 5.4 版本管理
+
+仓库已初始化（分支 `main`），首次提交记录了 v0.1.0 的完整状态。
+
+```bash
+git status                 # 查看改动
+git add -A                 # 暂存
+git commit -m "说明"        # 提交
+git log --oneline          # 历史
+git diff                   # 未暂存的差异
+```
+
+**`.gitignore` 策略**
+
+| 规则 | 原因 |
+|---|---|
+| `dist/`、`bin/`、`obj/`、`*.exe`、`*.dll`、`*.pdb` | 构建产物，可由 `deploy.cmd` 重建，不入库 |
+| `*.sys` | BYOVD 驱动体积大且涉及签名，需要时手动放入 `src/AceCleaner/drivers/` |
+| `*.log`、`logs/` | 运行时日志 |
+| `.vs/`、`*.user`、`*.suo` | IDE 与用户配置 |
+
+入库的小体积二进制：`src/AceCleaner/app.ico`（图标）、`tools/ui-preview.png`（界面快照）。
+
+**`.gitattributes`**：`.cmd` / `.cs` / `.csproj` / `.manifest` 固定为 CRLF（避免 cmd.exe 解析异常），
+`.md` 与 git 自身配置用 LF，`.exe`/`.dll`/`.ico`/`.png` 标记为 binary 不参与换行转换。
+
+> 注意：仓库位于 OneDrive 同步目录内。单机使用没问题，但**多设备同时改同一个仓库容易产生冲突副本**。
+> 如需多机协作，建议只保留一份本地仓库，或把 `.git` 排除出 OneDrive 同步。
+
 ---
 
 ## 6. 实测记录（本机 Windows 11 Build 26100）
